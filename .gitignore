@@ -1,0 +1,8 @@
+node_modules/
+.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+
+# 个人部署信息（真实域名、部署状态、填好域名的提示词），不提交
+*.local.md

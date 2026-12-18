@@ -1,0 +1,6 @@
+# 本地 `wrangler dev` 用。复制为 .dev.vars 再填值；.dev.vars 已在 .gitignore 中。
+MCP_API_KEY=
+GROKBOT_WEBHOOK_URL=
+GROKBOT_WEBHOOK_KEY=
+CALLBACK_SIGNING_SECRET=
+PUBLIC_BASE_URL=

@@ -1,0 +1,29 @@
+{
+  "name": "grokbot-x-search-mcp",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "cf-typegen": "wrangler types --strict-vars=false"
+  },
+  "dependencies": {
+    "@cfworker/json-schema": "^4.1.9",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.13.0",
+    "@cloudflare/workers-types": "^5.20261216.1",
+    "@vitest/runner": "~4.1.0",
+    "@vitest/snapshot": "~4.1.0",
+    "typescript": "^7.1.2",
+    "vitest": "~4.1.0",
+    "wrangler": "^4.176.0"
+  },
+  "license": "MIT",
+  "description": "MCP server on Cloudflare Workers that lets Claude Code search X via a Grok Bot routine",
+  "private": true
+}

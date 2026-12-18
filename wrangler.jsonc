@@ -1,0 +1,25 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "grokbot-x-search-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "durable_objects": {
+    "bindings": [
+      { "name": "JOBS", "class_name": "JobDO" },
+      { "name": "RATE_LIMITER", "class_name": "RateLimiterDO" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["JobDO", "RateLimiterDO"] }
+  ],
+  "vars": {
+    // search_x 调用次数上限（UTC 自然分钟 / UTC 自然日）
+    "RATE_LIMIT_PER_MINUTE": "5",
+    "RATE_LIMIT_PER_DAY": "50"
+  }
+  // 以下用 `wrangler secret put <名称>` 设置，不写在这里：
+  //   MCP_API_KEY, GROKBOT_WEBHOOK_URL, GROKBOT_WEBHOOK_KEY, CALLBACK_SIGNING_SECRET,
+  //   PUBLIC_BASE_URL（Worker 的公网地址，用来生成回传地址；不写进仓库，避免暴露个人域名）
+}
