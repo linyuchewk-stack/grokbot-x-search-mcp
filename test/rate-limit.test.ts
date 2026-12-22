@@ -24,10 +24,9 @@ describe("调用次数限制", () => {
   it("超过每分钟上限时拒绝", async () => {
     const limiter = env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName("minute-test"));
     const limits = { perMinute: 2, perDay: 100 };
-    expect((await limiter.take(limits)).ok).toBe(true);
-    expect((await limiter.take(limits)).ok).toBe(true);
-    const third = await limiter.take(limits);
-    expect(third).toMatchObject({ ok: false, scope: "minute" });
+    expect((await limiter.admit("a", "q1", limits)).kind).toBe("new");
+    expect((await limiter.admit("b", "q2", limits)).kind).toBe("new");
+    expect(await limiter.admit("c", "q3", limits)).toMatchObject({ kind: "limited", scope: "minute" });
   });
 
   it("默认配置（每分钟 5 次、每天 50 次）有效", () => {

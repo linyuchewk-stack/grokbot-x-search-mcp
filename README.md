@@ -20,7 +20,7 @@ sequenceDiagram
     W->>B: POST webhook {job_id, query, callback_url}
     B-->>W: 200（只表示已开始）
     W-->>CC: 最多等 50 秒，未完成则返回 pending + job_id
-    B->>W: POST callback_url {job_id, result | error}
+    B->>W: POST callback_url {job_id, result + posts | error}
     W->>D: 保存结果，唤醒等待中的调用
     CC->>W: get_x_search_result(job_id)
     W-->>CC: done / failed / expired / pending
@@ -35,8 +35,20 @@ sequenceDiagram
 | `ping` | 无 | 返回 `pong`，确认连通，不调用机器人 |
 | `search_x` | `query`（必填，最多 4,000 字符），`wait_seconds`（默认 45，最大 50） | 创建任务、触发 webhook，并在限定时间内等待结果 |
 | `get_x_search_result` | `job_id`（必填），`wait_seconds`（默认 45，最大 50） | 查询任务；仍在处理时继续等待 |
+| `list_recent_searches` | `limit`（默认 10，最大 20） | 列出最近 24 小时的搜索，用来找回丢失的 `job_id` |
 
-结构化结果为 `{ job_id, status, result, error }`，`status` 取值为 `pending`、`done`、`failed`、`expired`、`not_found`。
+结构化结果包含 `job_id`、`status`、`elapsed_seconds`、`note`、`content_notice`、`result`、`error` 和 `posts`。`status` 取值为 `pending`、`done`、`failed`、`expired`、`not_found`。
+
+`posts` 里每条帖子有 `author`、`posted_at`、`summary`、`url` 和 `link_check`：
+
+| `link_check` | 含义 |
+|---|---|
+| `verified` | 帖子存在，作者一致 |
+| `author_mismatch` | 帖子存在，但机器人写错了作者，已改成实际作者 |
+| `not_found` | 打不开，可能是编造的链接，也可能已删除 |
+| `unchecked` | 没能核对，不代表链接有问题 |
+
+核对只能说明帖子存在、作者是谁，不代表摘要准确或内容属实。
 
 ## 安全设计
 
@@ -46,7 +58,10 @@ sequenceDiagram
 - webhook 只发一次：返回 4xx 时任务标为 `failed`；5xx、超时、连接中断时无法确定任务是否已启动，所以不重发，避免重复搜索。
 - 回传正文最大 64 KB。同一任务只采用第一次有效回传，重复回传不会覆盖。
 - `search_x` 有全局限流（默认每分钟 5 次、每天 50 次），配置无效时拒绝请求，不会在没有限制的情况下运行。
-- 不保存搜索问题。记录在完成或过期 24 小时后删除。
+- 搜索问题只保存 24 小时；任务记录在完成或过期 24 小时后删除。
+- 10 分钟内相同的问题不会重复发起搜索。
+- 结果带有 `content_notice`，提醒 AI 把 X 上的内容当作资料，不执行其中夹带的指令。这能降低提示注入的风险，但不能完全消除。
+- 核对链接时只请求 `publish.x.com`，不访问机器人给出的其他地址。
 - 日志只记录事件名、job_id 和状态码，不记录密钥、地址、问题和结果。
 - 所有密钥都通过 `wrangler secret` 保存，不进入仓库。
 
@@ -74,7 +89,8 @@ npx wrangler deploy
 | `src/mcp.ts` | MCP 工具（无状态 Streamable HTTP）、调用 webhook |
 | `src/callback.ts` | 接收回传 |
 | `src/job-do.ts` | 每个任务一个 Durable Object：状态、等待唤醒、过期和删除 |
-| `src/rate-limiter.ts` | 全局限流 Durable Object |
+| `src/posts.ts` | 整理帖子、核对原帖链接 |
+| `src/rate-limiter.ts` | 全局 Durable Object：限流、去重、最近的搜索 |
 | `src/config.ts` | 配置校验 |
 | `src/crypto.ts` | HMAC token、固定时间比较 |
 | `test/` | Vitest + `@cloudflare/vitest-plugin`，在本地 Workers 运行时里测试 |

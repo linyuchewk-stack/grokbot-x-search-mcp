@@ -1,10 +1,11 @@
 import { isValidJobId, verifyCallbackToken } from "./crypto";
 import { log } from "./log";
+import { collectPosts } from "./posts";
 
 /** 结果（或错误）正文最大 64 KB（按 UTF-8 字节计）。 */
 export const MAX_RESULT_BYTES = 64 * 1024;
-/** 请求体上限：给 JSON 转义（如 \uXXXX）留出余量，更大的直接拒绝，不再读取。 */
-const MAX_BODY_BYTES = 3 * MAX_RESULT_BYTES;
+/** 请求体上限：给 JSON 转义（如 \uXXXX）和 posts 留出余量，更大的直接拒绝，不再读取。 */
+const MAX_BODY_BYTES = 6 * MAX_RESULT_BYTES;
 
 const encoder = new TextEncoder();
 
@@ -76,7 +77,7 @@ export async function handleCallback(request: Request, env: Env, jobId: string, 
   }
 
   const stub = env.JOBS.get(env.JOBS.idFromName(jobId));
-  const { outcome } = await stub.complete(jobId, hasResult ? { result: value } : { error: value });
+  const { outcome } = await stub.complete(jobId, hasResult ? { result: value, posts: collectPosts(b.posts, value) } : { error: value });
   log("callback_received", { job_id: jobId, outcome, kind: hasResult ? "result" : "error" });
 
   if (outcome === "not_found") return json(404, { ok: false, error: "job not found" });

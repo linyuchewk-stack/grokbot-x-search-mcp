@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { vi } from "vitest";
 import worker from "../src/index";
+import type { Post } from "../src/posts";
 
 export const MCP_KEY = "test-mcp-key";
 export const BASE = "https://mcp.test";
@@ -22,7 +23,16 @@ export async function mcpRequest(body: unknown, opts: { auth?: string | null; e?
 
 export interface ToolResult {
   content: { type: string; text: string }[];
-  structuredContent?: { job_id: string | null; status: string; result: string | null; error: string | null };
+  structuredContent?: {
+    job_id: string | null;
+    status: string;
+    elapsed_seconds: number | null;
+    note: string | null;
+    content_notice: string | null;
+    result: string | null;
+    error: string | null;
+    posts: Post[];
+  };
   isError?: boolean;
 }
 
@@ -51,6 +61,23 @@ export interface WebhookCall {
   url: string;
   authorization: string | null;
   body: { job_id: string; query: string; callback_url: string };
+}
+
+let querySeq = 0;
+/** 每次返回不同的问题，避免被“相同问题不重复搜索”合并。 */
+export function uniqueQuery(prefix = "test"): string {
+  return `${prefix} #${++querySeq}`;
+}
+
+/** 模拟 X 的 oEmbed 接口：key 是帖子 ID，值是实际作者，或 HTTP 状态码。未列出的返回 404。 */
+export function mockOembed(posts: Record<string, string | number>) {
+  return vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const url = new URL(input as string);
+    if (url.hostname !== "publish.x.com") throw new Error(`unexpected fetch: ${url.hostname}`);
+    const entry = posts[/status\/(\d+)/.exec(url.searchParams.get("url")!)![1]!] ?? 404;
+    if (typeof entry === "number") return new Response("error", { status: entry });
+    return Response.json({ author_url: `https://x.com/${entry}` });
+  });
 }
 
 /** 模拟 Grok Bot webhook：拦截 Worker 发出的 fetch，记录请求并返回指定状态码。 */

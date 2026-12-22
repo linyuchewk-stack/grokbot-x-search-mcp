@@ -1,4 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
+import { log } from "./log";
+import { countChecks, VERIFY_BUDGET_MS, verifyPosts, type Post } from "./posts";
 
 /** 创建后 30 分钟仍没有结果，状态变为 expired。 */
 export const PENDING_TTL_MS = 30 * 60 * 1000;
@@ -10,7 +12,7 @@ const POLL_INTERVAL_MS = 2000;
 export type JobStatus = "pending" | "done" | "failed" | "expired";
 export type JobViewStatus = JobStatus | "not_found";
 
-/** 只保存这些字段，不保存搜索问题。 */
+/** 只保存这些字段。搜索问题另存在 RateLimiterDO 里，24 小时后删除。 */
 export interface JobRecord {
   job_id: string;
   status: JobStatus;
@@ -19,6 +21,9 @@ export interface JobRecord {
   expired_at: number | null;
   result: string | null;
   error: string | null;
+  posts?: Post[];
+  /** 正在核对原帖链接时的截止时间；核对完成后为 null。 */
+  verifying_until?: number | null;
 }
 
 export interface JobView {
@@ -26,19 +31,33 @@ export interface JobView {
   status: JobViewStatus;
   result: string | null;
   error: string | null;
+  posts: Post[];
+  /** pending：已经等了多久；其他状态：从创建到结束用了多久。 */
+  elapsed_seconds: number | null;
 }
 
 export type CompleteOutcome = "saved" | "duplicate" | "not_found";
 
 const EXPIRED_ERROR = "超过 30 分钟仍没有收到 Grok Bot 的结果。";
 
+export function notFoundView(jobId: string): JobView {
+  return { job_id: jobId, status: "not_found", result: null, error: null, posts: [], elapsed_seconds: null };
+}
+
+function isVerifying(job: JobRecord): boolean {
+  return job.status === "done" && Date.now() < (job.verifying_until ?? 0);
+}
+
 function toView(jobId: string, job: JobRecord | undefined): JobView {
-  if (!job) return { job_id: jobId, status: "not_found", result: null, error: null };
+  if (!job) return notFoundView(jobId);
+  const end = job.completed_at ?? job.expired_at ?? Date.now();
   return {
     job_id: job.job_id,
     status: job.status,
     result: job.status === "done" ? job.result : null,
     error: job.status === "failed" ? job.error : job.status === "expired" ? EXPIRED_ERROR : null,
+    posts: job.status === "done" ? (job.posts ?? []) : [],
+    elapsed_seconds: Math.max(0, Math.round((end - job.created_at) / 1000)),
   };
 }
 
@@ -108,28 +127,45 @@ export class JobDO extends DurableObject<Env> {
    */
   async complete(
     jobId: string,
-    payload: { result: string } | { error: string },
+    payload: { result: string; posts: Post[] } | { error: string },
   ): Promise<{ outcome: CompleteOutcome; view: JobView }> {
     const job = await this.refresh();
     if (!job) return { outcome: "not_found", view: toView(jobId, job) };
     if (job.status === "done" || job.status === "failed") {
       return { outcome: "duplicate", view: toView(jobId, job) };
     }
-    if ("result" in payload) await this.finalize(job, "done", payload.result, null);
+    if ("result" in payload) {
+      // 先把结果存下来再核对链接，核对过程出任何问题都不会丢结果。
+      job.posts = payload.posts;
+      job.verifying_until = payload.posts.length > 0 ? Date.now() + VERIFY_BUDGET_MS : null;
+      await this.finalize(job, "done", payload.result, null);
+      if (payload.posts.length > 0) this.ctx.waitUntil(this.verifyLinks(jobId, payload.posts));
+    }
     else await this.finalize(job, "failed", null, payload.error);
     return { outcome: "saved", view: toView(jobId, job) };
+  }
+
+  private async verifyLinks(jobId: string, posts: Post[]): Promise<void> {
+    const checked = await verifyPosts(posts);
+    const job = await this.load();
+    if (!job || job.status !== "done") return;
+    job.posts = checked;
+    job.verifying_until = null;
+    await this.ctx.storage.put("job", job);
+    log("links_checked", { job_id: jobId, ...countChecks(checked) });
+    this.notify();
   }
 
   async get(jobId: string): Promise<JobView> {
     return toView(jobId, await this.refresh());
   }
 
-  /** 最多等待 timeoutMs；收到回传会立即被唤醒，同时每 2 秒重新读一次存储兜底。 */
+  /** 最多等待 timeoutMs（包括核对链接的几秒）；收到回传会立即被唤醒，同时每 2 秒重新读一次存储兜底。 */
   async wait(jobId: string, timeoutMs: number): Promise<JobView> {
     const deadline = Date.now() + Math.max(0, timeoutMs);
     for (;;) {
       const job = await this.refresh();
-      if (!job || job.status !== "pending") return toView(jobId, job);
+      if (!job || (job.status !== "pending" && !isVerifying(job))) return toView(jobId, job);
       const remaining = deadline - Date.now();
       if (remaining <= 0) return toView(jobId, job);
       await new Promise<void>((resolve) => {

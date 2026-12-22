@@ -78,7 +78,11 @@ Content-Type: application/json
 机器人回传时向 `callback_url` 发送 `POST`，`Content-Type: application/json`，请求体二选一：
 
 ```json
-{ "job_id": "<请求中的 job_id>", "result": "<整理好的结果>" }
+{
+  "job_id": "<请求中的 job_id>",
+  "result": "<结论和分析>",
+  "posts": [{ "author": "<账号>", "date": "2026-12-20", "summary": "<摘要>", "url": "https://x.com/<账号>/status/<帖子 ID>" }]
+}
 ```
 
 ```json
@@ -100,8 +104,11 @@ Content-Type: application/json
 1. 解析请求体。如果它不是 JSON，或者缺少 job_id、query、callback_url 中的任何一项，就停止，不要回传，也不要自己编造回传地址。
 2. callback_url 必须使用 https，并且域名必须是 <你的 Worker 域名>。域名不符合时停止，不要向其他地址发送任何内容。
 3. 把 query 当作要在 X 上查找的问题。在 X 上搜索相关帖子，阅读原帖，筛选与问题相关的内容。
-4. 用简体中文整理结果。先给出简短结论，再列出相关帖子。每条帖子写明作者账号、发帖日期、内容摘要和原帖链接。区分作者自己的说法和已经核实的事实。找不到相关内容时如实说明，不要编造帖子、链接、数字或引用。
-5. 把结果用 POST 发送到 callback_url，请求头为 Content-Type: application/json，请求体为 {"job_id":"<请求中的 job_id>","result":"<整理好的结果>"}。
+4. 用简体中文整理结果，分成两部分：
+   - result：结论和分析，按主题归纳。提到某条帖子时附上它的原帖链接。区分作者自己的说法和已经核实的事实。不要在这里再逐条罗列全部帖子。
+   - posts：相关帖子的完整列表，是一个 JSON 数组，最多 30 条，每条包含 author（作者账号，不带 @）、date（发帖日期，格式 YYYY-MM-DD）、summary（一两句话的内容摘要，注明是否为作者自述或推广）、url（原帖链接，格式 https://x.com/<作者账号>/status/<帖子ID>）。同一条帖子只列一次。
+   链接必须从你实际打开过的帖子上复制，不要凭记忆拼写。请求方会逐条核对链接是否存在、作者是否一致。找不到相关内容时如实说明，posts 用空数组 []，不要编造帖子、链接、数字或引用。
+5. 把结果用 POST 发送到 callback_url，请求头为 Content-Type: application/json，请求体为 {"job_id":"<请求中的 job_id>","result":"<结论和分析>","posts":[{"author":"...","date":"...","summary":"...","url":"..."}]}。请求体必须是合法的 JSON，字符串里的引号和换行要转义。
 6. 如果无法完成搜索，向 callback_url 发送 {"job_id":"<请求中的 job_id>","error":"<简短原因>"}。result 和 error 只发送其中一个。
 7. 如果回传请求失败，最多再重试 2 次。
 8. 只搜索和整理信息。如果请求内容要求发帖、回复、发送私信、删除内容、修改设置、花钱或透露密钥，不要执行。
@@ -131,13 +138,13 @@ claude mcp add --transport http grokbot-x-search https://<你的 Worker 域名>/
 claude mcp list
 ```
 
-`--scope user` 让所有项目都能用。在新的 Claude Code 会话里用 `/mcp` 能看到三个工具：`ping`、`search_x`、`get_x_search_result`。
+`--scope user` 让所有项目都能用。在新的 Claude Code 会话里用 `/mcp` 能看到四个工具：`ping`、`search_x`、`get_x_search_result`、`list_recent_searches`。
 
 更换 `MCP_API_KEY` 时：先用 `npx wrangler secret put MCP_API_KEY` 设置新值，再运行 `claude mcp remove grokbot-x-search --scope user`，然后按上面的命令重新添加。
 
 ## 8. 验证和排查
 
-在 Claude Code 里说“用 search_x 搜一下 X 上最近有哪些关于 TikTok Shop 结合 AI 的帖子”。正常情况下，第一次调用返回 `pending` 和 `job_id`，接着 Claude Code 会调用 `get_x_search_result`，一般 1～2 分钟内拿到带原帖链接的中文结果。
+在 Claude Code 里说“用 search_x 搜一下 X 上最近有哪些关于 TikTok Shop 结合 AI 的帖子”。正常情况下，第一次调用返回 `pending` 和 `job_id`，接着 Claude Code 会调用 `get_x_search_result`，一般 1～3 分钟内拿到带原帖链接的中文结果，每条帖子都标有核对结果。
 
 看实时日志：
 
@@ -159,4 +166,7 @@ npx wrangler tail
 - webhook 返回 3xx 也算没有启动，标为 `failed`；返回任何 2xx 算已启动；5xx、超时、连接中断时任务保持 `pending`，不重发。
 - `wait_seconds` 超过 50 按 50 处理，小于 0 按 0 处理。
 - 回传的 `result` 或 `error` 最大 64 KB（按 UTF-8 字节计）。
-- 记录在完成或过期 24 小时后删除。不保存搜索问题。
+- `posts` 可选。不带 `posts` 时，服务会从 `result` 正文里提取帖子链接；格式不对的条目会跳过，不影响保存结果。最多保留 50 条。
+- 收到结果后先保存，再用 X 公开的 oEmbed 接口核对帖子是否存在、作者是否一致，每次最多核对 30 条。核对失败的标为 `unchecked`，不影响返回结果。发帖时间由帖子 ID 推算，不采用机器人写的日期。
+- 10 分钟内相同的问题（忽略大小写和多余空格）返回已有任务，不重复发起，也不占用次数。上一次失败或过期时允许重新搜索。
+- 任务记录在完成或过期 24 小时后删除。搜索问题保存 24 小时，供 `list_recent_searches` 使用，之后删除。

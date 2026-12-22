@@ -2,14 +2,14 @@ import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { callbackToken } from "../src/crypto";
 import type { JobRecord } from "../src/job-do";
-import { BASE, callTool, jobStub, mcpRequest, mockWebhook, postCallback, testEnv } from "./helpers";
+import { BASE, callTool, jobStub, mcpRequest, mockOembed, mockWebhook, postCallback, testEnv, uniqueQuery } from "./helpers";
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
 /** 发起一次搜索（webhook 返回 200，不等待），返回 job_id 和回传地址。 */
-async function startSearch(query = "X 上最近有哪些关于 TikTok Shop 结合 AI 的帖子") {
+async function startSearch(query = uniqueQuery("TikTok Shop AI")) {
   const { calls } = mockWebhook(200);
   const res = await callTool("search_x", { query, wait_seconds: 0 });
   expect(res.structuredContent?.status).toBe("pending");
@@ -36,11 +36,11 @@ describe("认证", () => {
     expect(res.status).toBe(401);
   });
 
-  it("密钥正确可以列出三个工具", async () => {
+  it("密钥正确可以列出四个工具", async () => {
     const res = await mcpRequest(listTools);
     expect(res.status).toBe(200);
     const body = (await res.json()) as { result: { tools: { name: string }[] } };
-    expect(body.result.tools.map((t) => t.name).sort()).toEqual(["get_x_search_result", "ping", "search_x"]);
+    expect(body.result.tools.map((t) => t.name).sort()).toEqual(["get_x_search_result", "list_recent_searches", "ping", "search_x"]);
   });
 });
 
@@ -73,7 +73,8 @@ describe("search_x", () => {
     const res = await callTool("search_x", { query: "  TikTok Shop AI  ", wait_seconds: 0 });
     const jobId = res.structuredContent!.job_id!;
 
-    expect(res.structuredContent).toEqual({ job_id: jobId, status: "pending", result: null, error: null });
+    expect(res.structuredContent).toMatchObject({ job_id: jobId, status: "pending", result: null, error: null, posts: [], content_notice: null });
+    expect(res.structuredContent!.note).toContain("get_x_search_result");
     expect(res.content[0]!.text).toContain("get_x_search_result");
     expect(calls).toHaveLength(1);
     const call = calls[0]!;
@@ -87,7 +88,7 @@ describe("search_x", () => {
 
   it("webhook 返回 4xx 时任务为 failed，并且没有重发", async () => {
     const { calls } = mockWebhook(401);
-    const res = await callTool("search_x", { query: "test", wait_seconds: 5 });
+    const res = await callTool("search_x", { query: uniqueQuery(), wait_seconds: 5 });
     expect(res.structuredContent?.status).toBe("failed");
     expect(res.structuredContent?.error).toContain("HTTP 401");
     expect(calls).toHaveLength(1);
@@ -99,7 +100,7 @@ describe("search_x", () => {
 
   it("webhook 返回 5xx 时不重发，任务保持 pending，之后的回传仍然保存", async () => {
     const { calls } = mockWebhook(503);
-    const res = await callTool("search_x", { query: "test", wait_seconds: 0 });
+    const res = await callTool("search_x", { query: uniqueQuery(), wait_seconds: 0 });
     expect(res.structuredContent?.status).toBe("pending");
     expect(res.content[0]!.text).toContain("无法确定搜索是否已启动");
     expect(calls).toHaveLength(1);
@@ -113,7 +114,7 @@ describe("search_x", () => {
 
   it("webhook 超时或连接中断时不重发，任务保持 pending", async () => {
     const { calls } = mockWebhook(() => Promise.reject(new TypeError("network down")));
-    const res = await callTool("search_x", { query: "test", wait_seconds: 0 });
+    const res = await callTool("search_x", { query: uniqueQuery(), wait_seconds: 0 });
     expect(res.structuredContent?.status).toBe("pending");
     expect(calls).toHaveLength(1);
   });
@@ -121,7 +122,7 @@ describe("search_x", () => {
   it("等待时间内没有结果时返回 pending 和任务编号", async () => {
     mockWebhook(200);
     const started = Date.now();
-    const res = await callTool("search_x", { query: "test", wait_seconds: 1 });
+    const res = await callTool("search_x", { query: uniqueQuery(), wait_seconds: 1 });
     expect(Date.now() - started).toBeGreaterThanOrEqual(900);
     expect(res.structuredContent?.status).toBe("pending");
     expect(res.structuredContent?.job_id).toMatch(/^[0-9a-f-]{36}$/);
@@ -157,7 +158,7 @@ describe("search_x", () => {
       testEnv({ PUBLIC_BASE_URL: "http://insecure.test" }),
     ];
     for (const e of bad) {
-      const res = await callTool("search_x", { query: "test", wait_seconds: 0 }, e);
+      const res = await callTool("search_x", { query: uniqueQuery(), wait_seconds: 0 }, e);
       expect(res.isError).toBe(true);
       expect(res.content[0]!.text).toContain("配置无效");
     }
@@ -176,11 +177,12 @@ describe("回传", () => {
 
   it("有效回传后 get_x_search_result 返回结果", async () => {
     const { jobId, callbackUrl } = await startSearch();
+    mockOembed({});
     const res = await postCallback(callbackUrl, { job_id: jobId, result: "结论：……\n1. @someone 2026-12-17 https://x.com/someone/status/1" });
     expect(res.status).toBe(200);
 
     const got = await callTool("get_x_search_result", { job_id: jobId, wait_seconds: 0 });
-    expect(got.structuredContent).toEqual({
+    expect(got.structuredContent).toMatchObject({
       job_id: jobId,
       status: "done",
       result: "结论：……\n1. @someone 2026-12-17 https://x.com/someone/status/1",
@@ -255,7 +257,7 @@ describe("回传", () => {
 
   it("回传能唤醒正在等待的 search_x", async () => {
     const { calls } = mockWebhook(200);
-    const waiting = callTool("search_x", { query: "test", wait_seconds: 20 });
+    const waiting = callTool("search_x", { query: uniqueQuery(), wait_seconds: 20 });
     while (calls.length === 0) await new Promise((r) => setTimeout(r, 20));
     const { job_id, callback_url } = calls[0]!.body;
     await new Promise((r) => setTimeout(r, 200));
@@ -317,7 +319,7 @@ describe("期限", () => {
     expect(got.structuredContent?.status).toBe("not_found");
   });
 
-  it("不保存搜索问题", async () => {
+  it("任务记录里不保存搜索问题", async () => {
     const { jobId } = await startSearch("一个很特别的问题 ABC123");
     const all = await runInDurableObject(jobStub(jobId), async (_i, state) => [...(await state.storage.list()).values()]);
     expect(JSON.stringify(all)).not.toContain("ABC123");
