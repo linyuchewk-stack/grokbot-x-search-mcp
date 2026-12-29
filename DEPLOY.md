@@ -43,7 +43,7 @@ secret 用 `npx wrangler secret put <名称>` 设置。命令会提示你粘贴�
 | 名称 | 怎么得到 | 用途 |
 |---|---|---|
 | `PUBLIC_BASE_URL` | 第 3 步得到的 `https://<你的 Worker 域名>` | 生成回传地址 |
-| `MCP_API_KEY` | 自己随机生成，例如 `openssl rand -hex 32` | Claude Code 调用 `/mcp` 时带上 |
+| `MCP_API_KEY` | 自己随机生成，例如 `openssl rand -hex 32` | Claude Code、Codex 调用 `/mcp` 时带上 |
 | `CALLBACK_SIGNING_SECRET` | 自己随机生成，例如 `openssl rand -hex 32` | 生成和校验回传地址里的 token |
 | `GROKBOT_WEBHOOK_URL` | Grok Bot 例行任务的 Webhook 区域 | Worker 调用的 webhook 地址 |
 | `GROKBOT_WEBHOOK_KEY` | Grok Bot 例行任务的 Webhook 区域 | 调用 webhook 时的 Bearer 密钥 |
@@ -126,7 +126,11 @@ job_id：<请求中的 job_id>
 
 以后换了域名（比如绑定自定义域名），要同时更新 `PUBLIC_BASE_URL` 和提示词第 2 步。
 
-## 7. 接入 Claude Code
+## 7. 接入 Claude Code 和 Codex
+
+两个可以都接，也可以只接一个，用的是同一个 `MCP_API_KEY`。
+
+### Claude Code
 
 ```bash
 claude mcp add --transport http grokbot-x-search https://<你的 Worker 域名>/mcp \
@@ -142,9 +146,38 @@ claude mcp list
 
 更换 `MCP_API_KEY` 时：先用 `npx wrangler secret put MCP_API_KEY` 设置新值，再运行 `claude mcp remove grokbot-x-search --scope user`，然后按上面的命令重新添加。
 
+### Codex
+
+Codex 从环境变量读取密钥。先把下面这行加到 `~/.zshrc`（bash 用 `~/.bashrc`），再打开一个新终端：
+
+```bash
+export GROKBOT_MCP_API_KEY="<MCP_API_KEY>"
+```
+
+```bash
+codex mcp add grokbot-x-search --url https://<你的 Worker 域名>/mcp \
+  --bearer-token-env-var GROKBOT_MCP_API_KEY
+```
+
+```bash
+codex mcp list
+```
+
+`codex mcp list` 只显示配置，不检查能否连上。进入 Codex 后用 `/mcp` 能看到同样的四个工具，才算接好。
+
+配置保存在 `~/.codex/config.toml`，所有项目都能用。如果 Codex 读不到终端里的环境变量（比如从桌面图标启动），可以在这个文件里直接写请求头。这样密钥是明文，不要把文件提交到仓库：
+
+```toml
+[mcp_servers.grokbot-x-search]
+url = "https://<你的 Worker 域名>/mcp"
+http_headers = { Authorization = "Bearer <MCP_API_KEY>" }
+```
+
+更换 `MCP_API_KEY` 后，把环境变量或配置文件里的值一起改掉，再重启 Codex。
+
 ## 8. 验证和排查
 
-在 Claude Code 里说“用 search_x 搜一下 X 上最近有哪些关于 TikTok Shop 结合 AI 的帖子”。正常情况下，第一次调用返回 `pending` 和 `job_id`，接着 Claude Code 会调用 `get_x_search_result`，一般 1～3 分钟内拿到带原帖链接的中文结果，每条帖子都标有核对结果。
+在 Claude Code 或 Codex 里说“用 search_x 搜一下 X 上最近有哪些关于 TikTok Shop 结合 AI 的帖子”。正常情况下，第一次调用返回 `pending` 和 `job_id`，接着 AI 会调用 `get_x_search_result`，一般 1～3 分钟内拿到带原帖链接的中文结果，每条帖子都标有核对结果。
 
 看实时日志：
 

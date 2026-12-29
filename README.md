@@ -1,8 +1,8 @@
 # grokbot-x-search-mcp
 
-让 Claude Code 通过 MCP 调用 Grok Bot 机器人在 X 上搜索，并拿回整理好的中文结果（摘要、相关帖子、原帖链接）。服务部署在 Cloudflare Workers 上。
+让 Claude Code、Codex 通过 MCP 调用 Grok Bot 机器人在 X 上搜索，并拿回整理好的中文结果（摘要、相关帖子、原帖链接）。服务部署在 Cloudflare Workers 上。
 
-> 这是一个第三方项目，与 Grok Bot、X、Anthropic 没有官方关联。
+> 这是一个第三方项目，与 Grok Bot、X、Anthropic、OpenAI 没有官方关联。
 
 ## 背景
 
@@ -10,11 +10,11 @@
 
 ## 为什么需要这个中转服务
 
-Grok Bot 的机器人不能直接作为 MCP 服务被外部调用。它支持外部服务通过 webhook 启动例行任务，但 webhook 返回 200 只表示任务已经开始，不带搜索结果。这个 Worker 夹在中间：负责启动任务、接收机器人回传的结果，再把结果作为 MCP 工具结果交给 Claude Code。
+Grok Bot 的机器人不能直接作为 MCP 服务被外部调用。它支持外部服务通过 webhook 启动例行任务，但 webhook 返回 200 只表示任务已经开始，不带搜索结果。这个 Worker 夹在中间：负责启动任务、接收机器人回传的结果，再把结果作为 MCP 工具结果交给 Claude Code 或 Codex。
 
 ```mermaid
 sequenceDiagram
-    participant CC as Claude Code
+    participant CC as Claude Code / Codex
     participant W as Worker（MCP 服务）
     participant D as Durable Object（任务记录）
     participant B as Grok Bot 例行任务
@@ -71,7 +71,7 @@ sequenceDiagram
 
 ## 快速开始
 
-完整步骤（Cloudflare、Grok Bot 例行任务提示词、接入 Claude Code）见 [DEPLOY.md](DEPLOY.md)。
+完整步骤（Cloudflare、Grok Bot 例行任务提示词、接入 Claude Code 和 Codex）见 [DEPLOY.md](DEPLOY.md)。
 
 ```bash
 npm install
